@@ -1,0 +1,6 @@
+{
+  "name": "Dakshayurveda",
+  "description": "Authentic Indian Ayurvedic e-commerce storefront, customer wellness portal, and full-stack store administration platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
