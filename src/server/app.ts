@@ -42,10 +42,12 @@ export function createApiApp() {
 
   const getClientIp = (req: express.Request) => {
     const nfIp = req.headers['x-nf-client-connection-ip'];
+    const realIp = req.headers['x-real-ip'];
+    const fwd = req.headers['x-forwarded-for'];
     const rawIp =
       (typeof nfIp === 'string' && nfIp.trim()) ||
-      (typeof req.headers['x-forwarded-for'] === 'string' &&
-        req.headers['x-forwarded-for'].split(',')[0].trim()) ||
+      (typeof realIp === 'string' && realIp.trim()) ||
+      (typeof fwd === 'string' && fwd.split(',')[0].trim()) ||
       req.ip ||
       '127.0.0.1';
     return ipKeyGenerator(rawIp);
@@ -125,6 +127,15 @@ export function createApiApp() {
         '\n'
       )}\n</urlset>`
     );
+  });
+
+  app.get('/api/health', (_req, res) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
+    } catch {
+      res.status(500).json({ ok: false, status: 'unhealthy' });
+    }
   });
 
   app.use('/api', apiRouter);

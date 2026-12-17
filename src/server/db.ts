@@ -7,7 +7,11 @@ export const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
 );
 
-export const DATA_DIR = IS_SERVERLESS
+const CUSTOM_DATA_DIR = process.env.DATA_DIR?.trim();
+
+export const DATA_DIR = CUSTOM_DATA_DIR
+  ? path.resolve(CUSTOM_DATA_DIR)
+  : IS_SERVERLESS
   ? path.join('/tmp', 'dakshayurveda-data')
   : path.resolve(process.cwd(), 'data');
 

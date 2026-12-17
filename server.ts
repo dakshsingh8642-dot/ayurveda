@@ -2,14 +2,15 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './src/server/app.ts';
+import { db } from './src/server/db.ts';
 
 async function startServer() {
   const app = createApiApp();
-  const isProd = process.env.NODE_ENV === 'production';
+  const isDevEntry = process.argv[1]?.endsWith('server.ts') && process.env.NODE_ENV !== 'production';
 
-  if (!isProd) {
+  if (isDevEntry) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
@@ -17,21 +18,51 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '365d',
+        immutable: true
+      })
+    );
+    app.use(
+      '/src/assets',
+      express.static(path.join(distDir, 'src', 'assets'), {
+        maxAge: '30d'
+      })
+    );
     app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtml);
       } else {
-        res.status(404).send('Build output not found.');
+        res.status(404).send('Build output not found. Run npm run build first.');
       }
     });
   }
 
-  const PORT = 3000;
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Dakshayurveda full-stack server running on http://0.0.0.0:${PORT}`);
+  const PORT = Number(process.env.PORT) || 3000;
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Dakshayurveda full-stack server running on port ${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down Dakshayurveda server gracefully...`);
+    server.close(() => {
+      try {
+        db.close();
+      } catch {
+        // Ignore if already closed
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
