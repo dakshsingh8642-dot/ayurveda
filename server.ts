@@ -1,9 +1,17 @@
-import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { APP_ROOT } from './src/server/paths.ts';
 import { createApiApp } from './src/server/app.ts';
 import { db } from './src/server/db.ts';
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception in Dakshayurveda server:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection in Dakshayurveda server:', reason);
+});
 
 async function startServer() {
   const app = createApiApp();
@@ -17,7 +25,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const distDir = path.join(APP_ROOT, 'dist');
     app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
@@ -45,13 +53,27 @@ async function startServer() {
 
   const rawPort = process.env.PORT?.trim();
   const listenTarget: number | string = rawPort ? (/^\d+$/.test(rawPort) ? Number(rawPort) : rawPort) : 3000;
+  const isManagedHost = Boolean(
+    process.env.PASSENGER_APP_ENV || process.env.LSNODE_SOCKET || process.env.LSNODE_ROOT
+  );
+
   const onListening = () => {
-    console.log(`Dakshayurveda full-stack server running on ${typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget}`);
+    console.log(
+      `Dakshayurveda full-stack server running on ${
+        typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget
+      } (root: ${APP_ROOT})`
+    );
   };
+
   const server =
-    typeof listenTarget === 'number'
+    typeof listenTarget === 'number' && !isManagedHost
       ? app.listen(listenTarget, '0.0.0.0', onListening)
       : app.listen(listenTarget, onListening);
+
+  server.on('error', (err: any) => {
+    console.error('Server listen error:', err?.message || err);
+    process.exit(1);
+  });
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down Dakshayurveda server gracefully...`);

@@ -1,23 +1,48 @@
 import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { APP_ROOT } from './paths.ts';
 
 const CUSTOM_DATA_DIR = process.env.DATA_DIR?.trim();
 
-export const DATA_DIR = CUSTOM_DATA_DIR
-  ? path.resolve(CUSTOM_DATA_DIR)
-  : path.resolve(process.cwd(), 'data');
-
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function ensureWritableDir(primaryDir: string): string {
+  try {
+    fs.mkdirSync(primaryDir, { recursive: true });
+    fs.accessSync(primaryDir, fs.constants.R_OK | fs.constants.W_OK);
+    return primaryDir;
+  } catch (err: any) {
+    console.error(`Warning: DATA_DIR "${primaryDir}" is not writable (${err?.message || err}). Falling back to temporary directory.`);
+    const fallback = path.join(os.tmpdir(), 'dakshayurveda-data');
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
 }
+
+export const DATA_DIR = ensureWritableDir(
+  CUSTOM_DATA_DIR ? path.resolve(CUSTOM_DATA_DIR) : path.join(APP_ROOT, 'data')
+);
 
 const DB_PATH = path.join(DATA_DIR, 'dakshayurveda.db');
 
 export const db = new Database(DB_PATH);
-const journalMode = process.env.SQLITE_JOURNAL_MODE?.trim().toUpperCase() === 'DELETE' ? 'DELETE' : 'WAL';
-db.pragma(`journal_mode = ${journalMode}`);
+db.pragma('busy_timeout = 5000');
+
+const requestedJournal =
+  process.env.SQLITE_JOURNAL_MODE?.trim().toUpperCase() === 'DELETE' ? 'DELETE' : 'WAL';
+try {
+  db.pragma(`journal_mode = ${requestedJournal}`);
+} catch (err: any) {
+  console.warn(
+    `SQLite journal_mode=${requestedJournal} failed (${err?.message || err}); falling back to DELETE mode.`
+  );
+  try {
+    db.pragma('journal_mode = DELETE');
+  } catch {
+    // Keep SQLite default if pragma is disallowed
+  }
+}
 db.pragma('foreign_keys = ON');
 
 export function initDatabase() {

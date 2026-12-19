@@ -1,9 +1,9 @@
-import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import './paths.ts';
 import { initDatabase, db, DATA_DIR } from './db.ts';
 import { apiRouter } from './routes.ts';
 
@@ -28,20 +28,32 @@ export function createApiApp() {
   );
 
   const uploadsDir = path.join(DATA_DIR, 'uploads');
-  fs.mkdirSync(uploadsDir, { recursive: true });
+  try {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  } catch (err: any) {
+    console.error(`Warning: Could not create uploads directory at "${uploadsDir}":`, err?.message || err);
+  }
   app.use('/uploads', express.static(uploadsDir, { maxAge: '30d' }));
 
   app.use(express.json({ limit: '6mb' }));
 
   const getClientIp = (req: express.Request) => {
-    const realIp = req.headers['x-real-ip'];
-    const fwd = req.headers['x-forwarded-for'];
-    const rawIp =
-      (typeof realIp === 'string' && realIp.trim()) ||
-      (typeof fwd === 'string' && fwd.split(',')[0].trim()) ||
-      req.ip ||
-      '127.0.0.1';
-    return ipKeyGenerator(rawIp);
+    try {
+      const realIp = req.headers['x-real-ip'];
+      const fwd = req.headers['x-forwarded-for'];
+      let rawIp =
+        (typeof realIp === 'string' && realIp.trim()) ||
+        (typeof fwd === 'string' && fwd.split(',')[0].trim()) ||
+        req.ip ||
+        '127.0.0.1';
+      // Strip IPv4 :port if forwarded by reverse proxy (e.g. "203.0.113.10:54321")
+      if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(rawIp)) {
+        rawIp = rawIp.split(':')[0];
+      }
+      return ipKeyGenerator(rawIp);
+    } catch {
+      return '127.0.0.1';
+    }
   };
 
   const apiLimiter = rateLimit({
@@ -130,6 +142,14 @@ export function createApiApp() {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
+
+  app.use(
+    (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      console.error('Unhandled Express error:', err?.message || err);
+      if (res.headersSent) return;
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  );
 
   return app;
 }

@@ -56,3 +56,11 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
 - `npm run build` — builds frontend (`dist/`) and production server (`dist-server/server.js`)
 - `npm start` — starts compiled production server
 - `npm run lint` — TypeScript check (`tsc --noEmit`)
+
+## Fixing 503 Service Unavailable on Hostinger
+If Hostinger shows **503**, check these 4 items in **hPanel -> Node.js / Deployment Logs**:
+1. **Node.js version must be `22.x`** (`better-sqlite3` and `vite` require Node 22+; older Node versions cause an instant startup crash).
+2. **Build before starting**: confirm Hostinger ran `npm run build` so `dist/` and `dist-server/server.js` exist, and start command is `npm start` (never run `server.ts` directly with `node`).
+3. **Never upload `node_modules/` from Windows/Mac**: let Hostinger run `npm install` on Linux so `better-sqlite3`'s native binary matches the server.
+4. **Check `DATA_DIR` permissions**: if `DATA_DIR` points to a non-writable path or SQLite rejects `WAL`, check the server logs and set `SQLITE_JOURNAL_MODE=DELETE` if needed.
+
