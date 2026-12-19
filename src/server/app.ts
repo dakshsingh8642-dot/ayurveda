@@ -17,6 +17,7 @@ export function createApiApp() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
 
   app.use(
     helmet({
@@ -26,26 +27,16 @@ export function createApiApp() {
     })
   );
 
-  // Normalize Netlify Functions base path so Express routes match cleanly
-  app.use((req, _res, next) => {
-    if (req.url.startsWith('/.netlify/functions/api')) {
-      req.url = req.url.replace(/^\/\.netlify\/functions\/api/, '/api') || '/api';
-    }
-    next();
-  });
-
   const uploadsDir = path.join(DATA_DIR, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
-  app.use(['/uploads', '/api/uploads'], express.static(uploadsDir));
+  app.use('/uploads', express.static(uploadsDir, { maxAge: '30d' }));
 
   app.use(express.json({ limit: '6mb' }));
 
   const getClientIp = (req: express.Request) => {
-    const nfIp = req.headers['x-nf-client-connection-ip'];
     const realIp = req.headers['x-real-ip'];
     const fwd = req.headers['x-forwarded-for'];
     const rawIp =
-      (typeof nfIp === 'string' && nfIp.trim()) ||
       (typeof realIp === 'string' && realIp.trim()) ||
       (typeof fwd === 'string' && fwd.split(',')[0].trim()) ||
       req.ip ||
@@ -73,21 +64,17 @@ export function createApiApp() {
   app.use('/api/auth', authLimiter);
   app.use('/api', apiLimiter);
 
-  app.get(['/robots.txt', '/api/robots.txt'], (req, res) => {
-    const baseUrl =
-      process.env.URL?.trim() ||
-      process.env.APP_URL?.trim() ||
-      `${req.protocol}://${req.get('host')}`;
+  const getBaseUrl = (req: express.Request) =>
+    (process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = getBaseUrl(req);
     res.type('text/plain');
     res.send(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`);
   });
 
-  app.get(['/sitemap.xml', '/api/sitemap.xml'], (req, res) => {
-    const baseUrl = (
-      process.env.URL?.trim() ||
-      process.env.APP_URL?.trim() ||
-      `${req.protocol}://${req.get('host')}`
-    ).replace(/\/$/, '');
+  app.get('/sitemap.xml', (req, res) => {
+    const baseUrl = getBaseUrl(req);
 
     const products = db.prepare('SELECT slug, created_at FROM products WHERE is_active = 1').all() as {
       slug: string;
@@ -139,6 +126,10 @@ export function createApiApp() {
   });
 
   app.use('/api', apiRouter);
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   return app;
 }

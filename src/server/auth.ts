@@ -4,7 +4,13 @@ import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
 import { db } from './db.ts';
 
-const RUNTIME_JWT_SECRET = process.env.JWT_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const ENV_JWT_SECRET = process.env.JWT_SECRET?.trim();
+if (!ENV_JWT_SECRET && process.env.NODE_ENV === 'production') {
+  console.warn(
+    'Warning: JWT_SECRET is not set. Using a temporary runtime secret — sessions will reset after server restarts.'
+  );
+}
+const RUNTIME_JWT_SECRET = ENV_JWT_SECRET || crypto.randomBytes(32).toString('hex');
 
 export interface AuthUser {
   id: number;

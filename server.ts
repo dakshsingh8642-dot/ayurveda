@@ -43,10 +43,15 @@ async function startServer() {
     });
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Dakshayurveda full-stack server running on port ${PORT}`);
-  });
+  const rawPort = process.env.PORT?.trim();
+  const listenTarget: number | string = rawPort ? (/^\d+$/.test(rawPort) ? Number(rawPort) : rawPort) : 3000;
+  const onListening = () => {
+    console.log(`Dakshayurveda full-stack server running on ${typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget}`);
+  };
+  const server =
+    typeof listenTarget === 'number'
+      ? app.listen(listenTarget, '0.0.0.0', onListening)
+      : app.listen(listenTarget, onListening);
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down Dakshayurveda server gracefully...`);
