@@ -53,9 +53,6 @@ async function startServer() {
 
   const rawPort = process.env.PORT?.trim();
   const listenTarget: number | string = rawPort ? (/^\d+$/.test(rawPort) ? Number(rawPort) : rawPort) : 3000;
-  const isManagedHost = Boolean(
-    process.env.PASSENGER_APP_ENV || process.env.LSNODE_SOCKET || process.env.LSNODE_ROOT
-  );
 
   const onListening = () => {
     console.log(
@@ -65,10 +62,8 @@ async function startServer() {
     );
   };
 
-  const server =
-    typeof listenTarget === 'number' && !isManagedHost
-      ? app.listen(listenTarget, '0.0.0.0', onListening)
-      : app.listen(listenTarget, onListening);
+  // Omit explicit host so Hostinger LiteSpeed (lsnode) and Passenger can intercept listen() cleanly
+  const server = app.listen(listenTarget, onListening);
 
   server.on('error', (err: any) => {
     console.error('Server listen error:', err?.message || err);

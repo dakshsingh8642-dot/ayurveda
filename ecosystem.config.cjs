@@ -2,7 +2,7 @@ module.exports = {
   apps: [
     {
       name: 'dakshayurveda',
-      script: './dist-server/server.js',
+      script: './app.cjs',
       instances: 1,
       exec_mode: 'fork',
       watch: false,

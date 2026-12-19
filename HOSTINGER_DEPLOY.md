@@ -7,7 +7,8 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
 2. In Hostinger **hPanel -> Websites -> Add Website -> Node.js Web App**:
    - **Node.js version**: `22.x`
    - **Build command**: `npm run build`
-   - **Start command**: `npm start` (runs `node dist-server/server.js`)
+   - **Start command**: `npm start` (runs `node app.cjs`, a LiteSpeed/Passenger-compatible CommonJS wrapper)
+   - **Application startup / Entry file**: `app.cjs`
    - **Root directory**: `.`
 3. Add **Environment Variables** in hPanel:
    - `NODE_ENV=production`
@@ -15,7 +16,7 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
    - `JWT_SECRET=<long-random-secret>` *(required so logins persist across restarts)*
    - `ADMIN_BOOTSTRAP_PASSCODE=<your-admin-passcode>`
    - `DATA_DIR=/home/<your-hostinger-user>/dakshayurveda-data` *(recommended so your SQLite database & product uploads survive redeployments)*
-   - *(Optional)* `SQLITE_JOURNAL_MODE=WAL` *(set to `DELETE` only if your host reports SQLite lock errors)*
+   - *(Optional)* `SQLITE_JOURNAL_MODE=DELETE` *(if your Hostinger plan rejects SQLite WAL)*
    - *(Optional)* `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` *(or set them later in Admin -> Payment Gateway)*
 4. Deploy. Verify the live backend at `https://yourdomain.com/api/health`.
 
@@ -54,13 +55,15 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
 ## Useful Commands
 - `npm run dev` — local development server on port 3000
 - `npm run build` — builds frontend (`dist/`) and production server (`dist-server/server.js`)
-- `npm start` — starts compiled production server
+- `npm start` — starts compiled production server via `app.cjs`
 - `npm run lint` — TypeScript check (`tsc --noEmit`)
 
 ## Fixing 503 Service Unavailable on Hostinger
-If Hostinger shows **503**, check these 4 items in **hPanel -> Node.js / Deployment Logs**:
-1. **Node.js version must be `22.x`** (`better-sqlite3` and `vite` require Node 22+; older Node versions cause an instant startup crash).
-2. **Build before starting**: confirm Hostinger ran `npm run build` so `dist/` and `dist-server/server.js` exist, and start command is `npm start` (never run `server.ts` directly with `node`).
-3. **Never upload `node_modules/` from Windows/Mac**: let Hostinger run `npm install` on Linux so `better-sqlite3`'s native binary matches the server.
-4. **Check `DATA_DIR` permissions**: if `DATA_DIR` points to a non-writable path or SQLite rejects `WAL`, check the server logs and set `SQLITE_JOURNAL_MODE=DELETE` if needed.
+If Hostinger still shows **503**, open **hPanel -> Manage Site -> Runtime Logs** (or File Manager -> `domains/yourdomain.com/hbuilds/current/nodejs/stderr.log` and `startup-error.log`):
+1. **Entry file**: Set startup file to **`app.cjs`** (avoids `ERR_REQUIRE_ESM` on LiteSpeed `lsnode`).
+2. **Node.js version must be `22.x`** (`better-sqlite3` and `vite` require Node 22+).
+3. **`GLIBC_2.34 not found` / `ERR_DLOPEN_FAILED` on `better-sqlite3`**: On older CloudLinux 8 Hostinger servers, `better-sqlite3` prebuilt binaries require `GLIBC_2.34`. Paste the exact line from `stderr.log` so we can switch the DB driver if needed.
+4. **Build before starting**: confirm Hostinger ran `npm run build` so `dist/` and `dist-server/server.js` exist.
+5. **Never upload `node_modules/` from Windows/Mac**: let Hostinger run `npm install` on Linux.
+
 
