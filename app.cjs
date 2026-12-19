@@ -51,9 +51,12 @@ function startFallbackServer(code) {
   }
 
   try {
-    await import('./dist-server/server.js');
+    const mod = await import('./dist-server/server.js');
+    if (typeof mod.startServer === 'function') {
+      await mod.startServer();
+    }
   } catch (err) {
-    recordError('Failed to import dist-server/server.js', err);
+    recordError('Failed to start dist-server/server.js', err);
     const code = err && typeof err.code === 'string' ? err.code : 'STARTUP_FAILED';
     startFallbackServer(code);
   }

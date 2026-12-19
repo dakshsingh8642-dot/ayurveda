@@ -13,9 +13,9 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled promise rejection in Dakshayurveda server:', reason);
 });
 
-async function startServer() {
+export async function startServer() {
   const app = createApiApp();
-  const isDevEntry = process.argv[1]?.endsWith('server.ts') && process.env.NODE_ENV !== 'production';
+  const isDevEntry = Boolean(process.argv[1]?.endsWith('server.ts')) && process.env.NODE_ENV !== 'production';
 
   if (isDevEntry) {
     const { createServer: createViteServer } = await import('vite');
@@ -54,20 +54,17 @@ async function startServer() {
   const rawPort = process.env.PORT?.trim();
   const listenTarget: number | string = rawPort ? (/^\d+$/.test(rawPort) ? Number(rawPort) : rawPort) : 3000;
 
-  const onListening = () => {
-    console.log(
-      `Dakshayurveda full-stack server running on ${
-        typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget
-      } (root: ${APP_ROOT})`
-    );
-  };
-
   // Omit explicit host so Hostinger LiteSpeed (lsnode) and Passenger can intercept listen() cleanly
-  const server = app.listen(listenTarget, onListening);
-
-  server.on('error', (err: any) => {
-    console.error('Server listen error:', err?.message || err);
-    process.exit(1);
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+    const srv = app.listen(listenTarget, () => {
+      console.log(
+        `Dakshayurveda full-stack server running on ${
+          typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget
+        } (root: ${APP_ROOT})`
+      );
+      resolve(srv);
+    });
+    srv.once('error', reject);
   });
 
   const shutdown = (signal: string) => {
@@ -85,9 +82,17 @@ async function startServer() {
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
+
+  return server;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Dakshayurveda server:', err);
-  process.exit(1);
-});
+const isDirectRun = Boolean(
+  process.argv[1]?.endsWith('server.ts') || process.argv[1]?.endsWith('server.js')
+);
+
+if (isDirectRun) {
+  startServer().catch((err) => {
+    console.error('Failed to start Dakshayurveda server:', err);
+    process.exit(1);
+  });
+}
