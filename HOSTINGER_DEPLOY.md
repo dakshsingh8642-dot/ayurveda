@@ -16,7 +16,6 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
    - `JWT_SECRET=<long-random-secret>` *(required so logins persist across restarts)*
    - `ADMIN_BOOTSTRAP_PASSCODE=<your-admin-passcode>`
    - `DATA_DIR=/home/<your-hostinger-user>/dakshayurveda-data` *(recommended so your SQLite database & product uploads survive redeployments)*
-   - *(Optional)* `SQLITE_JOURNAL_MODE=DELETE` *(if your Hostinger plan rejects SQLite WAL)*
    - *(Optional)* `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` *(or set them later in Admin -> Payment Gateway)*
 4. Deploy. Verify the live backend at `https://yourdomain.com/api/health`.
 
@@ -58,12 +57,16 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
 - `npm start` — starts compiled production server via `app.cjs`
 - `npm run lint` — TypeScript check (`tsc --noEmit`)
 
+## Database Driver Compatibility
+Dakshayurveda uses **`sql.js`** (pure WebAssembly SQLite with zero native C++ `.node` binaries or `node-gyp` builds). It runs identically on Hostinger CloudLinux 8 / AlmaLinux 8, VPS, and local machines without `GLIBC_2.34` or native compilation errors.
+
 ## Fixing 503 Service Unavailable on Hostinger
-If Hostinger still shows **503**, open **hPanel -> Manage Site -> Runtime Logs** (or File Manager -> `domains/yourdomain.com/hbuilds/current/nodejs/stderr.log` and `startup-error.log`):
-1. **Entry file**: Set startup file to **`app.cjs`** (avoids `ERR_REQUIRE_ESM` on LiteSpeed `lsnode`).
-2. **Node.js version must be `22.x`** (`better-sqlite3` and `vite` require Node 22+).
-3. **`GLIBC_2.34 not found` / `ERR_DLOPEN_FAILED` on `better-sqlite3`**: On older CloudLinux 8 Hostinger servers, `better-sqlite3` prebuilt binaries require `GLIBC_2.34`. Paste the exact line from `stderr.log` so we can switch the DB driver if needed.
+If Hostinger still shows LiteSpeed's default **503 Service Unavailable** page, open **hPanel -> Manage Site -> Runtime Logs** (or File Manager -> `domains/yourdomain.com/hbuilds/current/nodejs/stderr.log` and `startup-error.log`):
+1. **Redeploy with latest files**: make sure the updated `app.cjs`, `package.json`, and `src/server/db.ts` (without `better-sqlite3`) are pushed and rebuilt on Hostinger.
+2. **Entry file**: Set startup file to **`app.cjs`** (avoids `ERR_REQUIRE_ESM` on LiteSpeed `lsnode`).
+3. **Node.js version must be `22.x`** (`vite` and modern tooling require Node 22+).
 4. **Build before starting**: confirm Hostinger ran `npm run build` so `dist/` and `dist-server/server.js` exist.
 5. **Never upload `node_modules/` from Windows/Mac**: let Hostinger run `npm install` on Linux.
+6. **If the default LiteSpeed 503 page persists** (instead of the `Dakshayurveda startup error` page), paste the latest lines from `stderr.log` and your hPanel Node.js configuration (`Entry file`, `Build command`, `Start command`, `Node version`).
 
 

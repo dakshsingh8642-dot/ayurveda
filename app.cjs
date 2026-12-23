@@ -3,6 +3,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const entryPath = path.join(__dirname, 'dist-server', 'server.js');
 const errorLogPath = path.join(__dirname, 'startup-error.log');
@@ -51,7 +52,7 @@ function startFallbackServer(code) {
   }
 
   try {
-    const mod = await import('./dist-server/server.js');
+    const mod = await import(pathToFileURL(entryPath).href);
     if (typeof mod.startServer === 'function') {
       await mod.startServer();
     }

@@ -9,9 +9,9 @@ import { apiRouter } from './routes.ts';
 
 let initialized = false;
 
-export function createApiApp() {
+export async function createApiApp() {
   if (!initialized) {
-    initDatabase();
+    await initDatabase();
     initialized = true;
   }
 

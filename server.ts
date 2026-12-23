@@ -14,7 +14,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 export async function startServer() {
-  const app = createApiApp();
+  const app = await createApiApp();
   const isDevEntry = Boolean(process.argv[1]?.endsWith('server.ts')) && process.env.NODE_ENV !== 'production';
 
   if (isDevEntry) {

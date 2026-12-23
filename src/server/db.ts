@@ -1,10 +1,12 @@
-import Database from 'better-sqlite3';
+import initSqlJs, { type Database as SqlJsDatabase, type SqlValue } from 'sql.js';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { APP_ROOT } from './paths.ts';
 
+const require = createRequire(import.meta.url);
 const CUSTOM_DATA_DIR = process.env.DATA_DIR?.trim();
 
 function ensureWritableDir(primaryDir: string): string {
@@ -13,7 +15,9 @@ function ensureWritableDir(primaryDir: string): string {
     fs.accessSync(primaryDir, fs.constants.R_OK | fs.constants.W_OK);
     return primaryDir;
   } catch (err: any) {
-    console.error(`Warning: DATA_DIR "${primaryDir}" is not writable (${err?.message || err}). Falling back to temporary directory.`);
+    console.error(
+      `Warning: DATA_DIR "${primaryDir}" is not writable (${err?.message || err}). Falling back to temporary directory.`
+    );
     const fallback = path.join(os.tmpdir(), 'dakshayurveda-data');
     fs.mkdirSync(fallback, { recursive: true });
     return fallback;
@@ -26,26 +30,202 @@ export const DATA_DIR = ensureWritableDir(
 
 const DB_PATH = path.join(DATA_DIR, 'dakshayurveda.db');
 
-export const db = new Database(DB_PATH);
-db.pragma('busy_timeout = 5000');
+let rawDb: SqlJsDatabase | null = null;
+let txDepth = 0;
+let isDirty = false;
+let initialized = false;
 
-const requestedJournal =
-  process.env.SQLITE_JOURNAL_MODE?.trim().toUpperCase() === 'DELETE' ? 'DELETE' : 'WAL';
-try {
-  db.pragma(`journal_mode = ${requestedJournal}`);
-} catch (err: any) {
-  console.warn(
-    `SQLite journal_mode=${requestedJournal} failed (${err?.message || err}); falling back to DELETE mode.`
-  );
-  try {
-    db.pragma('journal_mode = DELETE');
-  } catch {
-    // Keep SQLite default if pragma is disallowed
+function requireDb(): SqlJsDatabase {
+  if (!rawDb) {
+    throw new Error('Database not initialized. Call initDatabase() before querying.');
   }
+  return rawDb;
 }
-db.pragma('foreign_keys = ON');
 
-export function initDatabase() {
+function normalizeParams(args: any[]): SqlValue[] {
+  const flat = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+  return flat.map((v) => {
+    if (v === undefined) return null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return v as SqlValue;
+  });
+}
+
+function persistDb(force = false) {
+  if (!rawDb) return;
+  if (!force && !isDirty) return;
+  if (txDepth > 0) return;
+
+  const data = rawDb.export();
+  const buffer = Buffer.from(data);
+  const tmpPath = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, buffer);
+  fs.renameSync(tmpPath, DB_PATH);
+  isDirty = false;
+}
+
+function loadWasmBinary(): ArrayBuffer {
+  const candidates = [
+    () => require.resolve('sql.js/dist/sql-wasm.wasm'),
+    () => path.join(APP_ROOT, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
+  ];
+  for (const resolvePath of candidates) {
+    try {
+      const p = resolvePath();
+      if (fs.existsSync(p)) {
+        const buf = fs.readFileSync(p);
+        const ab = new ArrayBuffer(buf.byteLength);
+        new Uint8Array(ab).set(buf);
+        return ab;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error('Could not locate sql-wasm.wasm in node_modules/sql.js/dist/.');
+}
+
+function isValidSqliteBuffer(buf: Buffer): boolean {
+  return buf.length >= 100 && buf.subarray(0, 15).toString('utf8') === 'SQLite format 3';
+}
+
+export const db = {
+  prepare(sql: string) {
+    return {
+      run(...args: any[]): { changes: number; lastInsertRowid: number } {
+        const instance = requireDb();
+        const params = normalizeParams(args);
+        instance.run(sql, params);
+        const changes = instance.getRowsModified();
+        let lastInsertRowid = 0;
+        const idRes = instance.exec('SELECT last_insert_rowid() AS id');
+        if (idRes[0]?.values?.[0]?.[0] !== undefined) {
+          lastInsertRowid = Number(idRes[0].values[0][0]) || 0;
+        }
+        isDirty = true;
+        persistDb();
+        return { changes, lastInsertRowid };
+      },
+      get(...args: any[]): any {
+        const instance = requireDb();
+        const stmt = instance.prepare(sql);
+        try {
+          stmt.bind(normalizeParams(args));
+          if (!stmt.step()) return undefined;
+          return stmt.getAsObject();
+        } finally {
+          stmt.free();
+        }
+      },
+      all(...args: any[]): any[] {
+        const instance = requireDb();
+        const stmt = instance.prepare(sql);
+        const rows: any[] = [];
+        try {
+          stmt.bind(normalizeParams(args));
+          while (stmt.step()) {
+            rows.push(stmt.getAsObject());
+          }
+          return rows;
+        } finally {
+          stmt.free();
+        }
+      }
+    };
+  },
+  exec(sql: string) {
+    const instance = requireDb();
+    instance.exec(sql);
+    isDirty = true;
+    persistDb();
+  },
+  pragma(pragmaExpr: string) {
+    const instance = requireDb();
+    const trimmed = pragmaExpr.trim();
+    if (/^foreign_keys\b/i.test(trimmed)) {
+      instance.run(`PRAGMA ${trimmed}`);
+    }
+    // journal_mode and busy_timeout are not needed for sql.js single-file WASM storage
+  },
+  transaction<T extends (...args: any[]) => any>(fn: T): T {
+    return ((...args: any[]) => {
+      const instance = requireDb();
+      const isOuter = txDepth === 0;
+      const savepoint = `sp_${txDepth}`;
+      if (isOuter) {
+        instance.exec('BEGIN');
+      } else {
+        instance.exec(`SAVEPOINT ${savepoint}`);
+      }
+      txDepth += 1;
+      try {
+        const result = fn(...args);
+        txDepth -= 1;
+        if (isOuter) {
+          instance.exec('COMMIT');
+          persistDb(true);
+        } else {
+          instance.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        }
+        return result;
+      } catch (err) {
+        txDepth -= 1;
+        try {
+          if (isOuter) {
+            instance.exec('ROLLBACK');
+          } else {
+            instance.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+            instance.exec(`RELEASE SAVEPOINT ${savepoint}`);
+          }
+        } catch {
+          // Ignore rollback cleanup failure
+        }
+        throw err;
+      }
+    }) as T;
+  },
+  close() {
+    if (!rawDb) return;
+    try {
+      persistDb();
+      rawDb.close();
+    } finally {
+      rawDb = null;
+      initialized = false;
+    }
+  }
+};
+
+export async function initDatabase() {
+  if (initialized && rawDb) return;
+
+  const SQL = await initSqlJs({ wasmBinary: loadWasmBinary() });
+
+  let loadedDb: SqlJsDatabase;
+  if (fs.existsSync(DB_PATH)) {
+    const fileBuf = fs.readFileSync(DB_PATH);
+    if (isValidSqliteBuffer(fileBuf)) {
+      try {
+        loadedDb = new SQL.Database(new Uint8Array(fileBuf));
+        // Sanity check that tables can be read cleanly
+        loadedDb.exec('SELECT name FROM sqlite_master LIMIT 1');
+      } catch (err: any) {
+        console.warn(`Existing DB could not be opened cleanly (${err?.message || err}); creating a fresh database.`);
+        loadedDb = new SQL.Database();
+        isDirty = true;
+      }
+    } else {
+      loadedDb = new SQL.Database();
+      isDirty = true;
+    }
+  } else {
+    loadedDb = new SQL.Database();
+    isDirty = true;
+  }
+
+  rawDb = loadedDb;
+  db.pragma('foreign_keys = ON');
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -304,6 +484,8 @@ export function initDatabase() {
   `);
 
   seedInitialData();
+  initialized = true;
+  persistDb(true);
 }
 
 function seedInitialData() {
