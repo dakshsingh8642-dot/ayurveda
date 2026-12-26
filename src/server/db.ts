@@ -483,7 +483,9 @@ export async function initDatabase() {
     );
   `);
 
-  seedInitialData();
+  db.transaction(() => {
+    seedInitialData();
+  })();
   initialized = true;
   persistDb(true);
 }
