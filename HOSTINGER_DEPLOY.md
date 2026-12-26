@@ -58,7 +58,7 @@ This project is fully configured for **Hostinger** (no Netlify or serverless fil
 - `npm run lint` — TypeScript check (`tsc --noEmit`)
 
 ## Database Driver Compatibility
-Dakshayurveda uses **`sql.js`** (pure WebAssembly SQLite with zero native C++ `.node` binaries or `node-gyp` builds). It runs identically on Hostinger CloudLinux 8 / AlmaLinux 8, VPS, and local machines without `GLIBC_2.34` or native compilation errors.
+Dakshayurveda uses **`sql.js` (`sql-asm-memory-growth.js`)** — pure JavaScript SQLite with **zero** native C++ `.node` binaries, **zero** `node-gyp` builds, and **zero** WebAssembly virtual-memory reservation (reducing virtual memory from ~22 GB to ~1 GB so Hostinger CloudLinux LVE limits won't kill the process).
 
 ## Fixing 503 Service Unavailable on Hostinger
 If Hostinger still shows LiteSpeed's default **503 Service Unavailable** page, open **hPanel -> Manage Site -> Runtime Logs** (or File Manager -> `domains/yourdomain.com/hbuilds/current/nodejs/stderr.log` and `startup-error.log`):

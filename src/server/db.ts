@@ -1,4 +1,4 @@
-import initSqlJs, { type Database as SqlJsDatabase, type SqlValue } from 'sql.js';
+import type { Database as SqlJsDatabase, SqlValue } from 'sql.js';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
 import { createRequire } from 'module';
@@ -64,25 +64,39 @@ function persistDb(force = false) {
   isDirty = false;
 }
 
-function loadWasmBinary(): ArrayBuffer {
-  const candidates = [
+async function loadSqlJsModule() {
+  const asmCandidates = ['sql.js/dist/sql-asm-memory-growth.js', 'sql.js/dist/sql-asm.js'];
+  for (const modName of asmCandidates) {
+    try {
+      const initAsm = require(modName);
+      if (typeof initAsm === 'function') {
+        return await initAsm();
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  // Last-resort fallback to WASM build if a future sql.js release omits asm.js
+  const initSqlJs = require('sql.js');
+  const wasmCandidates = [
     () => require.resolve('sql.js/dist/sql-wasm.wasm'),
     () => path.join(APP_ROOT, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
   ];
-  for (const resolvePath of candidates) {
+  for (const resolvePath of wasmCandidates) {
     try {
       const p = resolvePath();
       if (fs.existsSync(p)) {
         const buf = fs.readFileSync(p);
         const ab = new ArrayBuffer(buf.byteLength);
         new Uint8Array(ab).set(buf);
-        return ab;
+        return await initSqlJs({ wasmBinary: ab });
       }
     } catch {
       // Try next candidate
     }
   }
-  throw new Error('Could not locate sql-wasm.wasm in node_modules/sql.js/dist/.');
+  throw new Error('Could not initialize sql.js database driver.');
 }
 
 function isValidSqliteBuffer(buf: Buffer): boolean {
@@ -199,7 +213,7 @@ export const db = {
 export async function initDatabase() {
   if (initialized && rawDb) return;
 
-  const SQL = await initSqlJs({ wasmBinary: loadWasmBinary() });
+  const SQL = await loadSqlJsModule();
 
   let loadedDb: SqlJsDatabase;
   if (fs.existsSync(DB_PATH)) {

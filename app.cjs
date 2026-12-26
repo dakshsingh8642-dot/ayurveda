@@ -39,6 +39,9 @@ function startFallbackServer(code) {
         `</body></html>`
     );
   });
+  server.on('error', (listenErr) => {
+    recordError('Fallback server failed to listen', listenErr);
+  });
   server.listen(listenTarget, () => {
     console.error(`Fallback diagnostic server listening (${code}) on ${listenTarget}`);
   });
