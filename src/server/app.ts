@@ -4,16 +4,30 @@ import path from 'path';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import './paths.ts';
-import { initDatabase, db, DATA_DIR } from './db.ts';
+import { initDatabase, isDatabaseReady, db, DATA_DIR } from './db.ts';
 import { apiRouter } from './routes.ts';
 
-let initialized = false;
+let dbInitPromise: Promise<void> | null = null;
+let dbInitError: Error | null = null;
 
-export async function createApiApp() {
-  if (!initialized) {
-    await initDatabase();
-    initialized = true;
+function ensureDbInit(): Promise<void> {
+  if (!dbInitPromise) {
+    dbInitError = null;
+    dbInitPromise = initDatabase().catch((err) => {
+      dbInitError = err instanceof Error ? err : new Error(String(err));
+      console.error('Database initialization failed:', dbInitError);
+      dbInitPromise = null;
+      throw dbInitError;
+    });
   }
+  return dbInitPromise;
+}
+
+export function createApiApp() {
+  // Kick off database initialization immediately without blocking app.listen()
+  void ensureDbInit().catch(() => {
+    // Logged in ensureDbInit; surfaced cleanly by waitForDb and /api/health
+  });
 
   const app = express();
   app.set('trust proxy', 1);
@@ -85,7 +99,20 @@ export async function createApiApp() {
     res.send(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`);
   });
 
-  app.get('/sitemap.xml', (req, res) => {
+  const waitForDb: express.RequestHandler = async (_req, res, next) => {
+    if (isDatabaseReady()) {
+      next();
+      return;
+    }
+    try {
+      await ensureDbInit();
+      next();
+    } catch {
+      res.status(503).json({ error: 'Database is still initializing. Please try again shortly.' });
+    }
+  };
+
+  app.get('/sitemap.xml', waitForDb, (req, res) => {
     const baseUrl = getBaseUrl(req);
 
     const products = db.prepare('SELECT slug, created_at FROM products WHERE is_active = 1').all() as {
@@ -129,6 +156,14 @@ export async function createApiApp() {
   });
 
   app.get('/api/health', (_req, res) => {
+    if (!isDatabaseReady()) {
+      if (dbInitError) {
+        res.status(503).json({ ok: false, status: 'db_error', error: dbInitError.message });
+        return;
+      }
+      res.status(200).json({ ok: true, status: 'initializing', timestamp: new Date().toISOString() });
+      return;
+    }
     try {
       db.prepare('SELECT 1').get();
       res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
@@ -137,7 +172,7 @@ export async function createApiApp() {
     }
   });
 
-  app.use('/api', apiRouter);
+  app.use('/api', waitForDb, apiRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

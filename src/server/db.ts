@@ -34,6 +34,11 @@ let rawDb: SqlJsDatabase | null = null;
 let txDepth = 0;
 let isDirty = false;
 let initialized = false;
+let initPromise: Promise<void> | null = null;
+
+export function isDatabaseReady(): boolean {
+  return initialized && rawDb !== null;
+}
 
 function requireDb(): SqlJsDatabase {
   if (!rawDb) {
@@ -206,11 +211,22 @@ export const db = {
     } finally {
       rawDb = null;
       initialized = false;
+      initPromise = null;
     }
   }
 };
 
-export async function initDatabase() {
+export function initDatabase(): Promise<void> {
+  if (initialized && rawDb) return Promise.resolve();
+  if (initPromise) return initPromise;
+  initPromise = doInitDatabase().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
+  return initPromise;
+}
+
+async function doInitDatabase() {
   if (initialized && rawDb) return;
 
   const SQL = await loadSqlJsModule();

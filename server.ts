@@ -13,8 +13,13 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled promise rejection in Dakshayurveda server:', reason);
 });
 
+let serverStarted = false;
+
 export async function startServer() {
-  const app = await createApiApp();
+  if (serverStarted) return;
+  serverStarted = true;
+
+  const app = createApiApp();
   const isDevEntry = Boolean(process.argv[1]?.endsWith('server.ts')) && process.env.NODE_ENV !== 'production';
 
   if (isDevEntry) {
@@ -54,17 +59,25 @@ export async function startServer() {
   const rawPort = process.env.PORT?.trim();
   const listenTarget: number | string = rawPort ? (/^\d+$/.test(rawPort) ? Number(rawPort) : rawPort) : 3000;
 
-  // Omit explicit host so Hostinger LiteSpeed (lsnode) and Passenger can intercept listen() cleanly
-  const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
-    const srv = app.listen(listenTarget, () => {
-      console.log(
-        `Dakshayurveda full-stack server running on ${
-          typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget
-        } (root: ${APP_ROOT})`
-      );
-      resolve(srv);
+  // Bind synchronously without awaiting DB init so Hostinger's 3-second listen() watchdog always succeeds
+  const server = app.listen(listenTarget, () => {
+    console.log(
+      `Dakshayurveda full-stack server running on ${
+        typeof listenTarget === 'number' ? `port ${listenTarget}` : listenTarget
+      } (root: ${APP_ROOT})`
+    );
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    if (server.listening) {
+      resolve();
+      return;
+    }
+    server.once('listening', () => resolve());
+    server.once('error', (err) => {
+      serverStarted = false;
+      reject(err);
     });
-    srv.once('error', reject);
   });
 
   const shutdown = (signal: string) => {
@@ -86,11 +99,9 @@ export async function startServer() {
   return server;
 }
 
-const isDirectRun = Boolean(
-  process.argv[1]?.endsWith('server.ts') || process.argv[1]?.endsWith('server.js')
-);
-
-if (isDirectRun) {
+// Always auto-start unless app.cjs is explicitly orchestrating startup.
+// This ensures Hostinger's Express runner works whether Entry file is app.cjs OR dist-server/server.js.
+if (!(globalThis as any).__DAKSH_BOOT_VIA_APP_CJS__) {
   startServer().catch((err) => {
     console.error('Failed to start Dakshayurveda server:', err);
     process.exit(1);

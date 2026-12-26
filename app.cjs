@@ -55,6 +55,7 @@ function startFallbackServer(code) {
   }
 
   try {
+    globalThis.__DAKSH_BOOT_VIA_APP_CJS__ = true;
     const mod = await import(pathToFileURL(entryPath).href);
     if (typeof mod.startServer === 'function') {
       await mod.startServer();
